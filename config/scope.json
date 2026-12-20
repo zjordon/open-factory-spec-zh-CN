@@ -1,0 +1,27 @@
+{
+  "include": [
+    "README.md",
+    "SPEC.md",
+    "docs/**/*.md"
+  ],
+  "exclude": [],
+  "never": [],
+  "verbatim": [
+    "schemas/*.json"
+  ],
+  "forbidden": [],
+  "frontmatter": [
+    "description"
+  ],
+  "freeTextKeys": [
+    "description",
+    "displayName",
+    "prompt",
+    "when",
+    "outputs",
+    "inputs",
+    "title",
+    "successCriteria",
+    "text"
+  ]
+}

@@ -1,0 +1,4 @@
+# 上游仓库的本地对象缓存和翻译工作目录，都不入库
+.upstream/
+.work/
+node_modules/
