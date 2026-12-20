@@ -1,7 +1,7 @@
 # Open Factory Spec（开放工厂规范）
 把软件工厂写成代码的开放规范。
 
-> **非官方中文译本**：本仓库是 [warpdotdev/open-factory-spec](https://github.com/warpdotdev/open-factory-spec)（MIT 许可，版权归 Warp）的简体中文翻译，与 Warp 没有关系。内容对应上游 commit [131a6e0](https://github.com/warpdotdev/open-factory-spec/commit/131a6e04ef01c287967a0470a55a9cf48b05b907)（上游提交于 2026-12-18），规范以英文原版为准；`schemas/` 下的 JSON Schema 与上游逐字节一致。翻译范围和原则见 [TRANSLATION.md](TRANSLATION.md)，术语见 [GLOSSARY.md](GLOSSARY.md)。
+> **非官方中文译本**：本仓库是 [warpdotdev/open-factory-spec](https://github.com/warpdotdev/open-factory-spec)（MIT 许可，版权归 Warp）的简体中文翻译，与 Warp 没有关系。内容对应上游 commit [131a6e0](https://github.com/warpdotdev/open-factory-spec/commit/131a6e04ef01c287967a0470a55a9cf48b05b907)（上游提交于 2026-12-18），规范以英文原版为准；`schemas/` 下的 JSON Schema 与上游逐字节一致。翻译范围和原则见 [TRANSLATION.md](TRANSLATION.md)，术语见 [GLOSSARY.md](GLOSSARY.md)。第三方撰写的介绍文章见[延伸阅读](ARTICLES.md)。
 ## Open Factory Spec 是什么？
 
 **Open Factory Spec** 是一份声明式、纳入版本控制的规范，用来描述**软件工厂**的架构和行为，并且不依赖运行它的基础设施。

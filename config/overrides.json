@@ -7,8 +7,8 @@
     "lines": [
       "把软件工厂写成代码的开放规范。",
       "",
-      "> **非官方中文译本**：本仓库是 [warpdotdev/open-factory-spec](https://github.com/warpdotdev/open-factory-spec)（MIT 许可，版权归 Warp）的简体中文翻译，与 Warp 没有关系。内容对应上游 commit [{{sha7}}](https://github.com/warpdotdev/open-factory-spec/commit/{{sha}})（上游提交于 {{date}}），规范以英文原版为准；`schemas/` 下的 JSON Schema 与上游逐字节一致。翻译范围和原则见 [TRANSLATION.md](TRANSLATION.md)，术语见 [GLOSSARY.md](GLOSSARY.md)。"
+      "> **非官方中文译本**：本仓库是 [warpdotdev/open-factory-spec](https://github.com/warpdotdev/open-factory-spec)（MIT 许可，版权归 Warp）的简体中文翻译，与 Warp 没有关系。内容对应上游 commit [{{sha7}}](https://github.com/warpdotdev/open-factory-spec/commit/{{sha}})（上游提交于 {{date}}），规范以英文原版为准；`schemas/` 下的 JSON Schema 与上游逐字节一致。翻译范围和原则见 [TRANSLATION.md](TRANSLATION.md)，术语见 [GLOSSARY.md](GLOSSARY.md)。第三方撰写的介绍文章见[延伸阅读](ARTICLES.md)。"
     ],
-    "note": "README 顶部的译本声明（替换了口号前后的空行）"
+    "note": "README 顶部的译本声明（替换了口号前后的空行）和对延伸阅读的指引"
   }
 ]
