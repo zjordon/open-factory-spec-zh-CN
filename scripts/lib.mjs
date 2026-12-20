@@ -609,9 +609,10 @@ export function overrideRanges(file, srcLines) {
 
 // GitHub 根据标题文本生成锚点的规则
 export function ghSlug(text) {
-  // HTML 标签只在代码段之外剥离：代码段里的 <name> 是字面量，GitHub 会保留
+  // 图片不产生文字；HTML 标签只在代码段之外剥离：代码段里的 <name> 是字面量，GitHub 会保留
   const plain = text
-    .replace(/!?\[([^\]\n]*)\]\([^)\n]*\)/g, "$1")
+    .replace(/!\[[^\]\n]*\]\([^)\n]*\)/g, "")
+    .replace(/\[([^\]\n]*)\]\([^)\n]*\)/g, "$1")
     .split(/(`[^`\n]*`)/)
     .map((part) => (part.startsWith("`") ? part.slice(1, -1) : part.replace(/<[!/a-z][^>]*>/gi, "")))
     .join("");
