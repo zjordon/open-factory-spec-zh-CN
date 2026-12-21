@@ -18,6 +18,8 @@ import {
   readZh,
   scopeFiles,
   verbatimFiles,
+  lsTreeModes,
+  indexMode,
   listRepoFiles,
   lsTree,
   upstreamText,
@@ -115,6 +117,15 @@ function fullMode() {
   for (const f of repoFiles) {
     if (verbatimGlobs.some((r) => r.test(f)) && !verbatim.includes(f) && !files.includes(f)) {
       console.log(`× 上游已经没有这个文件，原样收录的副本要删掉：${f}`);
+      totalProblems++;
+    }
+  }
+  // 已入库的原样收录文件，可执行位也要与上游一致。Windows 上 git add 不记录可执行位，靠后处理里的 git update-index 补上
+  const modes = lsTreeModes(sha);
+  for (const f of verbatim) {
+    const tracked = indexMode(f);
+    if (tracked && tracked !== modes.get(f)) {
+      console.log(`× ${f} — 可执行位与上游不一致（上游 ${modes.get(f)}，这里是 ${tracked}），运行 node scripts/postprocess.mjs 修正`);
       totalProblems++;
     }
   }

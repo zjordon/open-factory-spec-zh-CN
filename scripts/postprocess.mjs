@@ -16,6 +16,9 @@ import {
   readScopeConfig,
   scopeFiles,
   verbatimFiles,
+  lsTreeModes,
+  indexMode,
+  gitHere,
   listRepoFiles,
   lsTree,
   upstreamText,
@@ -31,6 +34,7 @@ import {
   ensureAnchors,
   ensureDir,
   fenceMap,
+  carriedFlags,
   globToRegExp,
 } from "./lib.mjs";
 
@@ -56,6 +60,18 @@ function main(targets) {
     ensureDir(p);
     fs.writeFileSync(path.join(ROOT, p), upstreamBlob(sha, p));
   }
+  // 可执行位：Windows 上写文件和 git add 都不记录它，上游标了可执行的原样收录文件用 git update-index 补上
+  const modes = lsTreeModes(sha);
+  let chmod = 0;
+  for (const p of verbatim) {
+    if (modes.get(p) !== "100755" || indexMode(p) === "100755") continue;
+    try {
+      gitHere(["update-index", "--add", "--chmod=+x", p]);
+      chmod++;
+    } catch {
+      console.log(`  注 ${p} — 没能设置可执行位（这个目录不是 git 仓库，或索引被别的程序占用）`);
+    }
+  }
 
   for (const file of files) {
     const text = readZh(file);
@@ -74,6 +90,9 @@ function main(targets) {
     const { indices, reports } = overrideRanges(file, src);
     const need = required.get(file) ?? new Map();
     const { inside } = fenceMap(src);
+    // 跨行代码的续行，上游和译文各自判断
+    const srcCarried = carriedFlags(src);
+    const zhCarried = carriedFlags(zh);
     let fileLinks = 0;
     let fileAnchors = 0;
     let fileStale = 0;
@@ -87,7 +106,7 @@ function main(targets) {
     const out = zh.map((line, i) => {
       if (indices.has(i)) return indices.get(i);
       if (inside[i]) return line; // 代码块里不动
-      let l = rewriteLine(file, line, sha);
+      let l = rewriteLine(file, line, sha, zhCarried[i]);
       if (l !== line) fileLinks++;
       if (need.has(i)) {
         const withAnchor = ensureAnchors(l, need.get(i));
@@ -95,14 +114,14 @@ function main(targets) {
         l = withAnchor;
       }
       // 上游没有、现在也不再需要的显式锚点（标题编号变化后留下的）去掉
-      const srcIds = new Set(analyze(src[i]).ids);
+      const srcIds = new Set(analyze(src[i], srcCarried[i]).ids);
       const kept = need.get(i) ?? new Set();
       const fresh = l.replace(/<a id="([^"]+)"><\/a>/g, (m, id) => (srcIds.has(id) || kept.has(id) ? m : ""));
       if (fresh !== l) {
         l = fresh;
         fileStale++;
       }
-      const a = analyze(l);
+      const a = analyze(l, zhCarried[i]);
       for (const t of a.targets) collect(t);
       for (const [, v] of a.attrs) collect(v);
       return l;
@@ -136,7 +155,7 @@ function main(targets) {
     fs.rmSync(path.join(ROOT, p));
     removed++;
   }
-  console.log(`\n后处理完成：改动 ${changedFiles} 个文件，改写链接 ${links} 行，补锚点 ${anchors} 处${stale ? `，清理失效锚点 ${stale} 处` : ""}，拷入资源 ${copied} 个（共引用 ${assets.size} 个，原样收录 ${verbatim.length} 个）${removed ? `，删除上游已移除的文件 ${removed} 个` : ""}`);
+  console.log(`\n后处理完成：改动 ${changedFiles} 个文件，改写链接 ${links} 行，补锚点 ${anchors} 处${stale ? `，清理失效锚点 ${stale} 处` : ""}，拷入资源 ${copied} 个（共引用 ${assets.size} 个，原样收录 ${verbatim.length} 个）${chmod ? `，设置可执行位 ${chmod} 个` : ""}${removed ? `，删除上游已移除的文件 ${removed} 个` : ""}`);
   if (failed) process.exit(1);
 }
 

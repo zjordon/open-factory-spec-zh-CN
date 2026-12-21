@@ -11,7 +11,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { ROOT, readSync, scopeFiles, verbatimFiles, lsTree, upstreamText, splitLines, readZh, compareLines, ensureCommit, git } from "./lib.mjs";
+import { ROOT, readSync, scopeFiles, verbatimFiles, lsTree, upstreamText, splitLines, readZh, compareLines, carriedFlags, ensureCommit, git } from "./lib.mjs";
 
 const WORK = path.join(ROOT, ".work");
 const args = process.argv.slice(2);
@@ -28,8 +28,9 @@ const ending = (sha, file) => (upstreamText(sha, file).endsWith("\n") ? "\n" : "
 
 // 上游一行从 old 变成 next：差异只在数字或 URL 里，并且这些片段在译文行里恰好出现一次时，可以直接套用。
 // 译文行必须先与旧版结构对得上，套用后还必须与新版结构对得上，两关都过才算机械可改。
-function mechanical(old, next, zh, file, oldSha, newSha) {
-  if (compareLines(old, zh, { fromFile: file, sha: oldSha }).length) return null;
+// 三个 carried 参数分别是上游旧行、译文行、上游新行是不是跨行代码的续行
+function mechanical(old, next, zh, file, oldSha, newSha, oldCarried = false, zhCarried = false, nextCarried = false) {
+  if (compareLines(old, zh, { fromFile: file, sha: oldSha, srcCarried: oldCarried, zhCarried }).length) return null;
   if (skeleton(old) !== skeleton(next)) return null;
   const a = old.match(TOKEN) ?? [];
   const b = next.match(TOKEN) ?? [];
@@ -42,7 +43,7 @@ function mechanical(old, next, zh, file, oldSha, newSha) {
     out = out.replace(a[i], () => b[i]);
     if (/^https?:/.test(a[i])) kind = "badge";
   }
-  return compareLines(next, out, { fromFile: file, sha: newSha }).length ? null : { text: out, kind };
+  return compareLines(next, out, { fromFile: file, sha: newSha, srcCarried: nextCarried, zhCarried }).length ? null : { text: out, kind };
 }
 
 // 两个 commit 之间每个文件的变更块：a/b 是旧版起点和行数，c/d 是新版起点和行数
@@ -106,6 +107,9 @@ function scan(oldSha, newSha, identity) {
       result.jobs.push({ file, kind: "misaligned", zhLines: zh?.length ?? 0, upstreamLines: oldLines.length });
       continue;
     }
+    const oldCarried = carriedFlags(oldLines);
+    const newCarried = carriedFlags(newLines);
+    const zhCarried = carriedFlags(zh);
     const out = [];
     let cursor = 0;
     let applied = 0;
@@ -119,7 +123,7 @@ function scan(oldSha, newSha, identity) {
           const old = oldLines[h.a - 1 + k];
           const next = newLines[h.c - 1 + k];
           const line = zh[h.a - 1 + k];
-          const m = mechanical(old, next, line, file, oldSha, newSha);
+          const m = mechanical(old, next, line, file, oldSha, newSha, oldCarried[h.a - 1 + k], zhCarried[h.a - 1 + k], newCarried[h.c - 1 + k]);
           if (m) {
             out.push(m.text);
             applied++;

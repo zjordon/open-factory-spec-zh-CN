@@ -56,10 +56,13 @@ export const removedMark = (why) => `<!-- zh-CN: 已移除（${why}），详见 
 // ---------- 上游对象缓存 ----------
 
 export function git(args, opts = {}) {
+  // 传了 input 时标准输入必须是管道，execFileSync 才会把 input 送进去
+  const { input, ...rest } = opts;
   return execFileSync("git", ["-C", UPSTREAM_DIR, ...args], {
     maxBuffer: 256 * 1024 * 1024,
-    stdio: ["ignore", "pipe", "pipe"],
-    ...opts,
+    stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
+    ...(input === undefined ? {} : { input }),
+    ...rest,
   });
 }
 
@@ -74,7 +77,30 @@ export function ensureCommit(sha) {
   }
 }
 
-export const upstreamBlob = (sha, p) => memo(`blob:${sha}:${p}`, () => git(["show", `${sha}:${p}`]));
+// 一个 commit 下要翻译和原样收录的文件内容，起一个进程读完。Windows 上每起一个进程要几十毫秒，
+// 逐个 git show 在文件多的仓库里跑一次校验要十几秒。图片等其余文件用到时再单独读
+function loadBlobs(sha) {
+  const paths = [...new Set([...scopeFiles(sha), ...verbatimFiles(sha)])];
+  if (!paths.length) return new Map();
+  // 部分克隆里没有的对象（比如超过克隆时大小上限的文件）不去网上取，留给后面的 git show 按需处理
+  const out = git(["cat-file", "--batch"], { input: `${paths.map((p) => `${sha}:${p}`).join("\n")}\n`, env: { ...process.env, GIT_NO_LAZY_FETCH: "1" } });
+  const blobs = new Map();
+  let pos = 0;
+  for (const p of paths) {
+    const nl = out.indexOf(10, pos);
+    const m = /^(\S+) (\S+) (\d+)$/.exec(out.subarray(pos, nl).toString("utf8"));
+    pos = nl + 1;
+    if (!m || m[2] === "missing") continue;
+    const size = Number(m[3]);
+    blobs.set(p, out.subarray(pos, pos + size));
+    pos += size + 1;
+  }
+  return blobs;
+}
+const treeBlobs = (sha) => memo(`blobs:${sha}`, () => loadBlobs(sha));
+
+// 文件内容。不在这批里的路径（图片、上游已经删除的文件）单独读取，由调用方处理错误
+export const upstreamBlob = (sha, p) => memo(`blob:${sha}:${p}`, () => treeBlobs(sha).get(p) ?? git(["show", `${sha}:${p}`]));
 export const upstreamText = (sha, p) => upstreamBlob(sha, p).toString("utf8");
 
 // path -> 字节数（上游整棵文件树）
@@ -145,6 +171,46 @@ export function verbatimFiles(sha) {
   });
 }
 const verbatimSet = (sha) => new Set(verbatimFiles(sha));
+
+// path -> git 模式位（100644 或 100755），用来核对原样收录的文件有没有保住上游的可执行位
+export function lsTreeModes(sha) {
+  return memo(`modes:${sha}`, () => {
+    const out = git(["ls-tree", "-r", "-z", "--format=%(objectmode)\t%(path)", sha]).toString("utf8");
+    const modes = new Map();
+    for (const rec of out.split("\0")) {
+      if (!rec) continue;
+      const [mode, p] = rec.split("\t");
+      modes.set(p, mode);
+    }
+    return modes;
+  });
+}
+
+// 在本仓库（而不是 .upstream）里执行 git
+export function gitHere(args) {
+  return execFileSync("git", ["-C", ROOT, ...args], { stdio: ["ignore", "pipe", "pipe"] });
+}
+
+// 本仓库索引里每个文件的模式位：path -> "100644" 或 "100755"，一次读全
+export function indexModes() {
+  return memo("indexModes", () => {
+    const modes = new Map();
+    let raw;
+    try {
+      raw = gitHere(["ls-files", "-s", "-z"]).toString("utf8");
+    } catch {
+      return modes; // 这个目录不是 git 仓库
+    }
+    for (const rec of raw.split("\0")) {
+      if (!rec) continue;
+      const [meta, p] = rec.split("\t");
+      modes.set(p, meta.slice(0, meta.indexOf(" ")));
+    }
+    return modes;
+  });
+}
+// 本仓库索引里这个文件的模式位；还没入库时返回 null
+export const indexMode = (p) => indexModes().get(p) ?? null;
 
 // ---------- 文本基础 ----------
 
@@ -352,22 +418,49 @@ export function rewriteTarget(fromFile, target, sha) {
 
 const CODE_SPAN = /(?<!`)(`+)([^\n]+?)(?<!`)\1(?!`)/g;
 
-// 把一行拆成行内代码与普通文本
-function splitCode(line) {
+// 跨行的行内代码：上游按固定宽度硬换行时，一个代码片段会断在两行里（上一行以没闭合的反引号结尾）。
+// carriedFlags 给每一行算出它是不是这样的续行。空行、标题、表格行和新的列表项都会重新开始。
+export function carriedFlags(lines) {
+  const { delim, inside } = fenceMap(lines);
+  const flags = new Array(lines.length).fill(false);
+  let open = false;
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    if (delim[i] || inside[i]) {
+      open = false;
+      continue;
+    }
+    if (l.trim() === "" || /^#{1,6}\s/.test(l) || /^\s*\|/.test(l) || /^\s*(?:[-*+]|\d{1,9}[.)]) /.test(l)) open = false;
+    flags[i] = open;
+    open = ((open ? 1 : 0) ^ ((l.match(/`+/g) ?? []).length % 2)) === 1;
+  }
+  return flags;
+}
+
+// 把一行拆成行内代码与普通文本。carried 为真时，行首到第一个反引号之间是上一行代码的后半截
+function splitCode(line, carried = false) {
   const parts = [];
-  let last = 0;
-  for (const m of line.matchAll(CODE_SPAN)) {
-    parts.push({ code: false, text: line.slice(last, m.index) });
+  let base = 0;
+  if (carried) {
+    const end = line.indexOf("`");
+    if (end === -1) return [{ code: true, text: line, value: line }];
+    parts.push({ code: true, text: line.slice(0, end + 1), value: line.slice(0, end) });
+    base = end + 1;
+  }
+  const rest = line.slice(base);
+  let last = base;
+  for (const m of rest.matchAll(CODE_SPAN)) {
+    parts.push({ code: false, text: line.slice(last, base + m.index) });
     parts.push({ code: true, text: m[0], value: m[2] });
-    last = m.index + m[0].length;
+    last = base + m.index + m[0].length;
   }
   parts.push({ code: false, text: line.slice(last) });
   return parts;
 }
 
 // 只对行内代码之外的片段应用 fn，再拼回一行
-export function mapOutsideCode(line, fn) {
-  return splitCode(line)
+export function mapOutsideCode(line, fn, carried = false) {
+  return splitCode(line, carried)
     .map((part) => (part.code ? part.text : fn(part.text)))
     .join("");
 }
@@ -387,9 +480,9 @@ function quoteDepth(line) {
   return m ? m[0].split(">").length - 1 : 0;
 }
 
-// 提取一行里必须原样保留的结构，以及去掉这些结构之后剩下的自然语言
-export function analyze(line) {
-  const parts = splitCode(line);
+// 提取一行里必须原样保留的结构，以及去掉这些结构之后剩下的自然语言。carried 的含义见 carriedFlags
+export function analyze(line, carried = false) {
+  const parts = splitCode(line, carried);
   const noCode = parts.filter((x) => !x.code).map((x) => x.text);
   const code = parts.filter((x) => x.code).map((x) => x.value);
   const text = noCode.join(" ");
@@ -491,8 +584,8 @@ export function compareLines(src, zh, ctx = {}) {
     return rest;
   }
 
-  const a = analyze(src);
-  const b = analyze(zh);
+  const a = analyze(src, ctx.srcCarried);
+  const b = analyze(zh, ctx.zhCarried);
   if (state === "fm-edge") {
     problems.push("frontmatter 起止行必须与上游一致");
     return problems;
@@ -534,15 +627,15 @@ export function compareLines(src, zh, ctx = {}) {
   if (!sameList(a.tags, b.tags)) problems.push(`HTML 标签被改动（源 ${show(a.tags)}，译文 ${show(b.tags)}）`);
   if (!sameList(a.ids, b.ids)) problems.push(`锚点 id 被改动（源 ${show(a.ids)}，译文 ${show(b.ids)}）`);
   // 只含标记或符号的行必须与上游一致；唯一的例外是后处理把其中的链接改指了上游
-  if (!a.hasWords && zh !== rewriteLine(ctx.fromFile, src, ctx.sha)) problems.push("这一行只有标记或符号，必须与上游逐字一致");
+  if (!a.hasWords && zh !== rewriteLine(ctx.fromFile, src, ctx.sha, ctx.srcCarried)) problems.push("这一行只有标记或符号，必须与上游逐字一致");
   return problems;
 }
 
 // 疑似没翻译：去掉代码、链接、标签后，译文里还留着 6 个以上、且原样来自源行的连续英文单词。
 // 要求这串英文确实出现在源行里，是为了避免把产品名、人名误报。
-export function looksUntranslated(src, zh) {
-  const run = analyze(zh).englishRun;
-  return run && analyze(src).prose.includes(run) ? run : "";
+export function looksUntranslated(src, zh, srcCarried = false, zhCarried = false) {
+  const run = analyze(zh, zhCarried).englishRun;
+  return run && analyze(src, srcCarried).prose.includes(run) ? run : "";
 }
 
 const inFence = (state) => String(state).startsWith("fence");
@@ -557,21 +650,24 @@ export function checkPair(srcLines, zhLines, ctx) {
   const n = srcLines.length;
   if (zhLines.length < n) problems.push({ line: n, msg: `译文只有 ${zhLines.length} 行，源有 ${n} 行` });
   else if (zhLines.length > n) problems.push({ line: n + 1, msg: `译文多出 ${zhLines.length - n} 行（源有 ${n} 行）` });
+  // 跨行代码的续行要按续行的规则拆分，上游和译文各自判断
+  const srcCarried = carriedFlags(srcLines);
+  const zhCarried = carriedFlags(zhLines);
   for (let i = 0; i < Math.min(n, zhLines.length); i++) {
     const src = srcLines[i];
     if (ctx.expected?.has(i)) {
       if (zhLines[i] !== ctx.expected.get(i)) problems.push({ line: i + 1, msg: "覆写未生效", src, zh: zhLines[i] });
       continue;
     }
-    let zh = ctx.raw && !inFence(ctx.states[i]) ? rewriteLine(ctx.fromFile, zhLines[i], ctx.sha) : zhLines[i];
+    let zh = ctx.raw && !inFence(ctx.states[i]) ? rewriteLine(ctx.fromFile, zhLines[i], ctx.sha, zhCarried[i]) : zhLines[i];
     const need = ctx.anchors?.get(i);
     // 后处理补上的显式锚点不算结构改动
     if (need) zh = zh.replace(/<a id="([^"]+)"><\/a>/g, (m, id) => (need.has(id) ? "" : m));
-    const found = compareLines(src, zh, { fromFile: ctx.fromFile, sha: ctx.sha, state: ctx.states[i] });
+    const found = compareLines(src, zh, { fromFile: ctx.fromFile, sha: ctx.sha, state: ctx.states[i], srcCarried: srcCarried[i], zhCarried: zhCarried[i] });
     if (found.length) problems.push({ line: i + 1, msg: found.join("；"), src, zh });
     // 代码块里逐字一致的行不提示“疑似未翻译”
     else if (ctx.states[i] !== "fence") {
-      const run = looksUntranslated(src, zh);
+      const run = looksUntranslated(src, zh, srcCarried[i], zhCarried[i]);
       if (run) warnings.push({ line: i + 1, msg: `疑似未翻译：“${run}”`, src, zh });
     }
   }
@@ -657,9 +753,10 @@ export function anchorPlan(sha, files = scopeFiles(sha)) {
     const unmapped = [];
     for (const [f, lines] of texts) {
       const { inside } = fenceMap(lines);
+      const carried = carriedFlags(lines);
       lines.forEach((l, i) => {
         if (inside[i]) return;
-        for (const t of analyze(l).targets) {
+        for (const t of analyze(l, carried[i]).targets) {
           const { p, anchor } = splitTarget(anchorFixTarget(f, t, sha) ?? t);
           if (!anchor || isAbsolute(p)) continue;
           const target = p ? resolveRepoPath(f, p) : f;
@@ -751,13 +848,14 @@ function normalizeTarget(file, t, sha) {
 }
 
 // 规范化一行里的链接、图片和 src/href 地址（翻译范围之外的改指上游）。行内代码里的内容不动。
-export function rewriteLine(file, line, sha) {
+export function rewriteLine(file, line, sha, carried = false) {
   return mapOutsideCode(
     line,
     (text) =>
       text
         .replace(TARGET, (m, t) => `](${normalizeTarget(file, t, sha)})`)
         .replace(ATTR, (m, k, v) => `${k}="${normalizeTarget(file, v, sha)}"`),
+    carried,
   );
 }
 
