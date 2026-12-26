@@ -260,6 +260,12 @@ function updateSyncMd(next, summary) {
   fs.writeFileSync(full, `${lines.join("\n").replace(/\n*$/, "\n")}`);
 }
 
+// 本地日期，格式 YYYY-MM-DD。不能用 toISOString()：它给的是 UTC 日期，北京时间早上 8 点前同步会差一天
+function localDate(d = new Date()) {
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
 function finish() {
   const s = readSync();
   const oldSha = s.sha;
@@ -273,7 +279,7 @@ function finish() {
     ...s,
     sha: newSha,
     upstreamDate: git(["show", "-s", "--format=%cI", newSha]).toString("utf8").slice(0, 10),
-    syncedAt: new Date().toISOString().slice(0, 10),
+    syncedAt: localDate(),
   };
   const summaryPath = path.join(WORK, "sync-summary.json");
   const summary = fs.existsSync(summaryPath) ? JSON.parse(fs.readFileSync(summaryPath, "utf8")) : null;
